@@ -26,6 +26,7 @@ HOW TO RUN THIS:
 import streamlit as st
 from src.agent import build_agent, ask_agent
 from src.config import APP_NAME
+from src.voice import transcribe_audio
 
 
 def apply_custom_theme():
@@ -244,17 +245,56 @@ def type_out_response(text: str, delay: float = 0.015):
 
 
 def handle_user_input():
+   def handle_user_input():
     """
-    Captures new user input, displays it, gets the agent's response
-    (with a loading spinner), and displays that too with a typing effect.
-    """
-    user_input = st.chat_input("Ask me anything...")
+    Captures new input (typed OR spoken), displays it, gets the agent's
+    response (with a loading spinner), and displays that too with a
+    typing effect.
 
-    if user_input:
+    WHY VOICE AND TEXT SHARE ONE FUNCTION:
+    Once voice is transcribed into text, it becomes IDENTICAL to typed
+    input - both just flow into the same ask_agent() call. This is why
+    we didn't need to change agent.py, tools.py, or memory.py at all to
+    add voice support - good separation of concerns pays off again here.
+    """
+    # --- Voice input ---
+    # st.audio_input renders a microphone recorder widget built into
+    # Streamlit (no extra JS/library needed). It returns None until the
+    # user records something.
+    audio_value = st.audio_input("🎤 Or record a voice message")
+
+    final_input = None
+
+    if audio_value is not None:
+        # WHY we track processed audio with a hash in session_state:
+        # Streamlit re-runs the whole script on every interaction. Without
+        # this check, the SAME recording would get re-transcribed and
+        # re-sent to the agent on every rerun, causing duplicate messages.
+        audio_bytes = audio_value.getvalue()
+        audio_hash = hash(audio_bytes)
+
+        if st.session_state.get("last_audio_hash") != audio_hash:
+            st.session_state.last_audio_hash = audio_hash
+
+            with st.spinner("Transcribing your voice..."):
+                transcribed_text = transcribe_audio(audio_bytes, filename="voice.wav")
+
+            if transcribed_text:
+                final_input = transcribed_text
+            else:
+                st.warning("Sorry, I couldn't understand that. Please try again or type instead.")
+
+    # --- Text input ---
+    text_input = st.chat_input("Ask me anything...")
+    if text_input:
+        final_input = text_input
+
+    # --- Process whichever input we got (voice OR text) ---
+    if final_input:
         # 1. Show the user's message immediately
-        st.session_state.messages.append({"role": "user", "content": user_input})
+        st.session_state.messages.append({"role": "user", "content": final_input})
         with st.chat_message("user"):
-            st.markdown(user_input)
+            st.markdown(final_input)
 
         # 2. Get and show the assistant's response, with a loading indicator
         #    followed by a typing animation reveal.
@@ -262,7 +302,7 @@ def handle_user_input():
             with st.spinner("Thinking... (may search the web or use tools)"):
                 response = ask_agent(
                     st.session_state.agent,
-                    user_input,
+                    final_input,
                     thread_id=st.session_state.thread_id,
                 )
             type_out_response(response)
