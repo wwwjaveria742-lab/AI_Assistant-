@@ -245,7 +245,6 @@ def type_out_response(text: str, delay: float = 0.015):
 
 
 def handle_user_input():
-   def handle_user_input():
     """
     Captures new input (typed OR spoken), displays it, gets the agent's
     response (with a loading spinner), and displays that too with a
