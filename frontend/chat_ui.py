@@ -24,6 +24,7 @@ HOW TO RUN THIS:
 """
 
 import streamlit as st
+import streamlit.components.v1 as components
 from src.agent import build_agent, ask_agent
 from src.config import APP_NAME
 from src.voice import transcribe_audio
@@ -175,6 +176,18 @@ def render_sidebar():
 
         st.divider()
 
+        # WHY a toggle instead of always speaking automatically:
+        # Not every user wants audio (e.g. in a quiet room, or on mobile
+        # with the volume up). Giving explicit control avoids a jarring
+        # or annoying experience, and respects the user's preference.
+        st.markdown("### Voice Settings")
+        st.session_state.read_aloud = st.toggle(
+            "🔊 Read messages aloud",
+            value=st.session_state.get("read_aloud", False),
+        )
+
+        st.divider()
+
         if st.button("🗑️ Clear Chat"):
             # WHY we reset both messages AND thread_id:
             # Clearing st.session_state.messages only resets what's VISUALLY
@@ -244,6 +257,53 @@ def type_out_response(text: str, delay: float = 0.015):
     placeholder.markdown(displayed)
 
 
+def speak_text(text: str):
+    """
+    Reads the given text aloud using the browser's BUILT-IN text-to-speech
+    engine (the Web Speech API), via a tiny injected JavaScript snippet.
+
+    WHY WE USE THE BROWSER'S BUILT-IN SPEECH ENGINE (not a Python library
+    or paid API):
+    - No new API key or account needed - it's already part of every
+      modern browser (Chrome, Edge, Safari).
+    - Completely free - the speech happens on the USER'S device, not
+      through a server call, so there's no cost or latency.
+    - No extra Python packages required.
+
+    HOW IT WORKS:
+    st.components.v1.html() lets us inject raw HTML/JavaScript into the
+    page. We use JavaScript's `speechSynthesis.speak()` function, which
+    is built into the browser, to read the text out loud.
+
+    Args:
+        text: The text to be read aloud.
+    """
+    # WHY we escape quotes and newlines:
+    # The text gets embedded directly inside a JavaScript string. If it
+    # contains a quote character or newline without escaping, it would
+    # break the JavaScript code (a classic injection bug). Replacing
+    # these characters keeps the generated JS valid no matter what
+    # text the LLM produces.
+    safe_text = (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", " ")
+    )
+
+    components.html(
+        f"""
+        <script>
+        const utterance = new SpeechSynthesisUtterance("{safe_text}");
+        utterance.rate = 1.0;
+        utterance.pitch = 1.0;
+        window.speechSynthesis.cancel();  // stop any previous speech first
+        window.speechSynthesis.speak(utterance);
+        </script>
+        """,
+        height=0,  # invisible - this component has no visible UI
+    )
+
+
 def handle_user_input():
     """
     Captures new input (typed OR spoken), displays it, gets the agent's
@@ -294,6 +354,8 @@ def handle_user_input():
         st.session_state.messages.append({"role": "user", "content": final_input})
         with st.chat_message("user"):
             st.markdown(final_input)
+        if st.session_state.get("read_aloud"):
+            speak_text(final_input)
 
         # 2. Get and show the assistant's response, with a loading indicator
         #    followed by a typing animation reveal.
@@ -305,6 +367,8 @@ def handle_user_input():
                     thread_id=st.session_state.thread_id,
                 )
             type_out_response(response)
+        if st.session_state.get("read_aloud"):
+            speak_text(response)
 
         # 3. Save the assistant's response to history
         st.session_state.messages.append({"role": "assistant", "content": response})
